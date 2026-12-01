@@ -42,4 +42,22 @@ cd "$(dirname "$MINER")"
 
 echo "Starting SRBMiner ${VERSION}..."
 
-exec ./SRBMiner-MULTI "$@"
+echo "Checking GPU availability..."
+nvidia-smi || true
+
+echo "Checking miner dependencies..."
+ldd ./SRBMiner-MULTI || true
+
+echo "Number of launch arguments: $#"
+
+echo "Launching miner..."
+
+set +e
+./SRBMiner-MULTI "$@"
+EXIT_CODE=$?
+
+echo "SRBMiner exited with code: $EXIT_CODE"
+
+echo "Keeping container alive for diagnostics..."
+sleep infinity
+
