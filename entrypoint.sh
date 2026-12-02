@@ -1,63 +1,92 @@
 #!/bin/bash
-
 set -euo pipefail
 
 REPO="doktor83/SRBMiner-Multi"
 API="https://api.github.com/repos/${REPO}/releases"
+BASE="/opt/srbminer"
+CACHE="$BASE/cache"
+REQUESTED="${SRB_VERSION:-latest}"
+
+mkdir -p "$CACHE"
 
 echo "Checking for SRBMiner release..."
 
-if [ "${SRB_VERSION:-latest}" = "latest" ]; then
-    RELEASE=$(curl -fsSL --retry 3 "${API}/latest")
+if [ "$REQUESTED" = "latest" ]; then
+    URL="${API}/latest"
 else
-    RELEASE=$(curl -fsSL --retry 3 "${API}/tags/${SRB_VERSION}")
+    URL="${API}/tags/${REQUESTED}"
 fi
 
-VERSION=$(echo "$RELEASE" | jq -er '.tag_name')
+if RELEASE=$(curl -fsSL --connect-timeout 15 --max-time 30 "$URL"); then
 
-DOWNLOAD_URL=$(echo "$RELEASE" | jq -er \
-    '[.assets[] | select(.name | test("^SRBMiner-Multi-.*-Linux\\.tar\\.gz$"; "i"))][0].browser_download_url')
+    VERSION=$(echo "$RELEASE" | jq -er '.tag_name')
 
-echo "SRBMiner version: ${VERSION}"
-echo "Downloading miner..."
+    DOWNLOAD_URL=$(echo "$RELEASE" | jq -er \
+        '[.assets[] | select(.name | test("^SRBMiner-Multi-.*-Linux\\.tar\\.gz$"; "i"))][0].browser_download_url')
 
-cd /opt/srbminer
+    TARGET="$CACHE/$VERSION"
 
-curl -fL --retry 3 "$DOWNLOAD_URL" -o miner.tar.gz
+    echo "Latest requested version: $VERSION"
 
-echo "Extracting miner..."
+    if [ ! -f "$TARGET/.ready" ]; then
+        echo "Downloading SRBMiner $VERSION..."
 
-tar -xzf miner.tar.gz
-rm -f miner.tar.gz
+        mkdir -p "$TARGET"
 
-MINER=$(find /opt/srbminer -type f -name "SRBMiner-MULTI" -print -quit)
+        curl -fL --retry 3 "$DOWNLOAD_URL" \
+            -o "$TARGET/miner.tar.gz"
+
+        tar -xzf "$TARGET/miner.tar.gz" -C "$TARGET"
+        rm -f "$TARGET/miner.tar.gz"
+
+        MINER=$(find "$TARGET" -type f \
+            -name "SRBMiner-MULTI" -print -quit)
+
+        test -n "$MINER"
+        chmod +x "$MINER"
+        touch "$TARGET/.ready"
+    else
+        echo "Using cached SRBMiner $VERSION"
+    fi
+
+    echo "$VERSION" > "$CACHE/current_version"
+
+else
+    echo "WARNING: GitHub API unavailable."
+
+    if [ ! -f "$CACHE/current_version" ]; then
+        echo "ERROR: No cached miner available."
+        sleep 300
+        exit 1
+    fi
+
+    VERSION=$(cat "$CACHE/current_version")
+    TARGET="$CACHE/$VERSION"
+
+    echo "Using cached version: $VERSION"
+fi
+
+MINER=$(find "$TARGET" -type f \
+    -name "SRBMiner-MULTI" -print -quit)
 
 if [ -z "$MINER" ]; then
-    echo "ERROR: SRBMiner executable not found."
+    echo "ERROR: Miner executable not found."
     exit 1
 fi
 
 chmod +x "$MINER"
 cd "$(dirname "$MINER")"
 
-echo "Starting SRBMiner ${VERSION}..."
+while true; do
+    echo "Starting SRBMiner $VERSION..."
 
-echo "Checking GPU availability..."
-nvidia-smi || true
+    set +e
+    ./SRBMiner-MULTI "$@"
+    EXIT_CODE=$?
+    set -e
 
-echo "Checking miner dependencies..."
-ldd ./SRBMiner-MULTI || true
+    echo "SRBMiner exited with code: $EXIT_CODE"
+    echo "Restarting miner in 60 seconds..."
 
-echo "Number of launch arguments: $#"
-
-echo "Launching miner..."
-
-set +e
-./SRBMiner-MULTI "$@"
-EXIT_CODE=$?
-
-echo "SRBMiner exited with code: $EXIT_CODE"
-
-echo "Keeping container alive for diagnostics..."
-sleep infinity
-
+    sleep 60
+done
