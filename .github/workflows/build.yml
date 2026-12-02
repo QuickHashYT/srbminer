@@ -34,4 +34,6 @@ jobs:
           context: .
           push: true
           platforms: linux/amd64
-          tags: ghcr.io/quickhashyt/srbminer:latest
+          tags: |
+            ghcr.io/quickhashyt/srbminer:latest
+            ghcr.io/quickhashyt/srbminer:stable
